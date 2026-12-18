@@ -1,0 +1,69 @@
+name: Supabase Keep-Alive
+
+on:
+  schedule:
+    # Daily at 09:17 in Brazil (UTC-3).
+    - cron: "17 12 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: supabase-keepalive
+  cancel-in-progress: true
+
+jobs:
+  keepalive:
+    name: Run a read-only database query
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Install backend dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Check Supabase database activity
+        run: |
+          node <<'NODE'
+          const { Client } = require("pg");
+
+          async function main() {
+            if (!process.env.DATABASE_URL) {
+              throw new Error("GitHub Actions secret DATABASE_URL is not configured.");
+            }
+
+            const client = new Client({
+              connectionString: process.env.DATABASE_URL,
+              connectionTimeoutMillis: 15000,
+            });
+
+            try {
+              await client.connect();
+              await client.query('SELECT 1 FROM "users" LIMIT 1');
+              console.log("Supabase database query completed successfully.");
+            } finally {
+              await client.end();
+            }
+          }
+
+          main().catch((error) => {
+            console.error("Supabase keep-alive failed:", error.message);
+            process.exitCode = 1;
+          });
+          NODE
